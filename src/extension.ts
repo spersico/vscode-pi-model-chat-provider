@@ -23,7 +23,7 @@ export function activate(context: vscode.ExtensionContext): void {
     const sessionIdleTimeout = vscode.workspace.getConfiguration('pi').get<number>('sessionIdleTimeout', 600);
 
     // Create session pool
-    pool = new SessionPool(config, maxSessions, sessionIdleTimeout * 1000);
+    pool = new SessionPool(config, context, maxSessions, sessionIdleTimeout * 1000);
 
     // Create provider
     const provider = new PiChatProvider(pool);
@@ -45,7 +45,7 @@ export function activate(context: vscode.ExtensionContext): void {
                 if (pool) {
                     await pool.dispose();
                 }
-                pool = new SessionPool(newConfig, newMaxSessions, newIdleTimeout * 1000);
+                pool = new SessionPool(newConfig, context, newMaxSessions, newIdleTimeout * 1000);
                 
                 vscode.window.showInformationMessage(
                     'Pi configuration updated. New sessions will use updated settings.'

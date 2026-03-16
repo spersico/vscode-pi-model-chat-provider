@@ -14,6 +14,7 @@ export interface PiConfig {
     autoRestart: boolean;
     maxRestartAttempts: number;
     additionalArgs: string[];
+    noSession?: boolean;
 }
 
 /**

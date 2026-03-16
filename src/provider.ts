@@ -155,22 +155,28 @@ export class PiChatProvider implements vscode.LanguageModelChatProvider {
                 }))
             });
 
-            for (const message of newMessages) {
+            for (let i = 0; i < newMessages.length; i++) {
                 // Check if user clicked stop button
                 if (token.isCancellationRequested) {
                     debug('[Pi Provider] Cancellation requested, stopping message loop');
                     return;
                 }
 
+                // Only stream events for the last message - intermediate messages are
+                // history replay to build Pi's context and their responses should not
+                // be shown in the VS Code chat UI
+                const isLast = i === newMessages.length - 1;
+
                 debug('[Pi Provider] Sending message to Pi:', {
-                    length: message.length,
-                    preview: message.substring(0, 200)
+                    length: newMessages[i].length,
+                    preview: newMessages[i].substring(0, 200),
+                    streaming: isLast
                 });
 
                 await bridge.sendPrompt({
-                    prompt: message,
+                    prompt: newMessages[i],
                     model: parsedModel,
-                    onEvent,
+                    onEvent: isLast ? onEvent : () => {},
                     token
                 });
             }

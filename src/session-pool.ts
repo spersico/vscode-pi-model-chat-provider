@@ -4,6 +4,7 @@
 
 import * as vscode from 'vscode';
 import * as crypto from 'crypto';
+import * as fs from 'fs';
 import { PiBridge } from './pi-bridge.js';
 import type { PiConfig } from './types.js';
 import { debug } from './debug.js';
@@ -26,6 +27,7 @@ export class SessionPool {
 
     constructor(
         private config: PiConfig,
+        private context: vscode.ExtensionContext,
         private maxSessions: number = 20,
         private idleTimeoutMs: number = 600_000  // 10 minutes
     ) {
@@ -98,6 +100,14 @@ export class SessionPool {
                 this.sessions.delete(historyHash);
                 this.sessions.set(updatedHash, existing);
                 debug('[SessionPool] Session hash updated:', historyHash, '->', updatedHash);
+
+                // Migrate persisted session file mapping to new hash
+                const sessionFile = this.context.globalState.get<string>(`pi-session:${historyHash}`);
+                if (sessionFile) {
+                    await this.context.globalState.update(`pi-session:${historyHash}`, undefined);
+                    await this.context.globalState.update(`pi-session:${updatedHash}`, sessionFile);
+                    debug('[SessionPool] Persisted session hash migrated:', historyHash, '->', updatedHash);
+                }
             }
             
             return {
@@ -105,6 +115,32 @@ export class SessionPool {
                 isNew: false,
                 newMessages: [lastUserMsg]  // Only the new message
             };
+        }
+
+        // Check for persisted session on disk (e.g. after VS Code restart)
+        const persistedSessionFile = this.context.globalState.get<string>(`pi-session:${historyHash}`);
+        if (persistedSessionFile && fs.existsSync(persistedSessionFile)) {
+            debug('[SessionPool] 💾 RESUMING persisted session:', { hash: historyHash, file: persistedSessionFile });
+
+            const bridge = new PiBridge(this.config);
+            await bridge.ensureStarted();
+            await bridge.switchSession(persistedSessionFile);
+
+            // Store in-memory session with full hash (including new message)
+            const fullHistoryHash = this.computeHistoryHash(userMessages, modelId);
+            this.sessions.set(fullHistoryHash, {
+                bridge,
+                messageCount: userMessages.length,
+                lastActivity: Date.now(),
+                modelId
+            });
+
+            // Migrate globalState key to include new message
+            await this.context.globalState.update(`pi-session:${historyHash}`, undefined);
+            await this.context.globalState.update(`pi-session:${fullHistoryHash}`, persistedSessionFile);
+            debug('[SessionPool] Persisted session resumed:', { hash: fullHistoryHash, totalSessions: this.sessions.size });
+
+            return { bridge, isNew: false, newMessages: [lastUserMsg] };
         }
 
         // New conversation or history changed (edit, branch, etc.)
@@ -134,6 +170,13 @@ export class SessionPool {
             lastActivity: Date.now(),
             modelId
         });
+
+        // Persist session file path for resumption after VS Code restart
+        const piState = await bridge.getState();
+        if (piState.sessionFile) {
+            await this.context.globalState.update(`pi-session:${fullHistoryHash}`, piState.sessionFile);
+            debug('[SessionPool] Persisted session file:', piState.sessionFile);
+        }
 
         debug('[SessionPool] New session stored:', {
             hash: fullHistoryHash,
@@ -315,14 +358,20 @@ export class SessionPool {
         // 2. With user query: <context>, <reminderInstructions>, <user_query>
         //    -> This is the actual user question - send everything with prepended context
         
-        // Check if this is a context-only message (no <user_query> tag)
-        if (!fullText.includes('<user_query>')) {
+        // Support both <user_query> (older VS Code) and <userRequest> (newer VS Code) tag formats
+        const userQueryMatch = fullText.match(/<user_query>([\s\S]*?)<\/user_query>/) ||
+                               fullText.match(/<userRequest>([\s\S]*?)<\/userRequest>/);
+        if (!userQueryMatch) {
             debug('[SessionPool] extractText - STORING context-only message for next query');
             this.pendingContext = fullText;
             return '';  // Return empty to filter out
         }
-        
-        // Message has user_query - combine with any pending context
+
+        // Replace fullText with just the extracted user query
+        fullText = userQueryMatch[1].trim();
+        debug('[SessionPool] extractText - extracted user query:', fullText.substring(0, 100));
+
+        // Message has user query - combine with any pending context
         let finalMessage = fullText;
         if (this.pendingContext) {
             debug('[SessionPool] extractText - PREPENDING stored context to user query');
@@ -361,7 +410,7 @@ export class SessionPool {
             // We keep this bridge alive to avoid the 30-second shutdown delay
             if (!this.metadataBridge) {
                 debug('[SessionPool] Creating persistent metadata bridge...');
-                this.metadataBridge = new PiBridge(this.config);
+                this.metadataBridge = new PiBridge({ ...this.config, noSession: true });
                 await this.metadataBridge.ensureStarted();
             }
             bridge = this.metadataBridge;

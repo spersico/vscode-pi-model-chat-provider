@@ -52,7 +52,7 @@ export class PiBridge {
                                vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || 
                                process.cwd();
 
-            const args = ['--mode', 'rpc', '--no-session', ...this.config.additionalArgs];
+            const args = ['--mode', 'rpc', ...(this.config.noSession ? ['--no-session'] : []), ...this.config.additionalArgs];
 
             this.process = spawn(this.config.binaryPath, args, {
                 cwd: workingDir,
@@ -302,6 +302,21 @@ export class PiBridge {
         } catch (error) {
             const errorMessage = error instanceof Error ? error.message : String(error);
             this.outputChannel.appendLine(`Failed to start new session: ${errorMessage}`);
+            throw error;
+        }
+    }
+
+    /**
+     * Switch to an existing session file (resume a persisted session)
+     */
+    async switchSession(sessionPath: string): Promise<void> {
+        await this.ensureStarted();
+        try {
+            await this.send('switch_session', { sessionPath });
+            this.outputChannel.appendLine(`[PiBridge] Switched to session: ${sessionPath}`);
+        } catch (error) {
+            const errorMessage = error instanceof Error ? error.message : String(error);
+            this.outputChannel.appendLine(`Failed to switch session: ${errorMessage}`);
             throw error;
         }
     }
