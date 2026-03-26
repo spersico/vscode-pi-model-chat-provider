@@ -386,7 +386,7 @@ export class SessionPool {
         return finalMessage;
     }
 
-    async getAvailableModels(): Promise<any[]> {
+    async getAvailableModels(): Promise<{ id: string; name:string; reasoning: boolean, provider: string; contextWindow: number; maxTokens: number, input: string[], cost: {input: number, output: number} }[]> {
         // Return cached models if available
         if (this.modelCache) {
             debug('[SessionPool] Returning cached models:', this.modelCache.length);

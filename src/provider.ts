@@ -7,6 +7,15 @@ import type { SessionPool } from './session-pool.js';
 import type { AgentEvent } from '@mariozechner/pi-agent-core';
 import { debug } from './debug.js';
 
+function humanizeContextWindow(contextWindow: number): string {
+    if(contextWindow >= 1_000_000) {
+        return `${contextWindow / 1_000_000}M`;}
+    if(contextWindow > 1_000) {
+        return `${contextWindow / 1_000}K`;
+    }
+    return `${contextWindow}`;
+}
+
 export class PiChatProvider implements vscode.LanguageModelChatProvider {
     // Store mapping of model ID -> provider for lookup
     private modelProviderMap = new Map<string, string>();
@@ -33,35 +42,35 @@ export class PiChatProvider implements vscode.LanguageModelChatProvider {
                 return [];
             }
 
-            return models.map((model: { id: string; provider: string; contextWindow: number; maxTokens: number }) => {
+            return models.map((model) => {
                 // Use colon separator to avoid conflicts with dashes in provider names
                 // Format: "provider:model-id" (e.g., "github-copilot:grok-code-fast-1")
                 const modelId = `${model.provider}:${model.id}`;
-                
                 // Store provider mapping for later lookup
                 this.modelProviderMap.set(modelId, model.provider);
                 
                 // Extract family name (e.g., "claude-sonnet-4-20250514" -> "claude-sonnet-4")
                 const family = model.id.split('-').slice(0, -1).join('-') || model.id;
-
+                const costs =  `${model.cost?.input||'unknown'}/1M input - ${model.cost?.output||'unknown'}/1M output`;
                 const modelInfo = {
                     id: modelId,
-                    name: `pi /${model.provider}/${model.id}`,
+                    name: `[pi] ${model.name?? modelId}`,
                     family,
                     version: model.id,
                     maxInputTokens: model.contextWindow,
                     maxOutputTokens: model.maxTokens || 16384, // Use model's maxTokens, fallback to 16384
                     tooltip: 'Pi Coding Agent with tool-calling capabilities',
-                    detail: `Autonomous agent using ${model.provider} models`,
+                    detail: `Provider: ${model.provider} - Context Window: ${humanizeContextWindow(model.contextWindow)} - Costs: ${costs}`,
                     capabilities: {
+                        imageInput: Array.isArray(model.input) && model.input.includes('image'),
                         toolCalling: true  // Pi supports tool execution (bash, file ops, etc.)
                     }
                 } satisfies vscode.LanguageModelChatInformation;
 
                 debug('[Pi Provider] Registering model:', { id: modelId, provider: model.provider, modelId: model.id });
                 return modelInfo;
-            });
-        } catch (error) {
+                });
+            } catch (error) {
             // Return empty array on error - VS Code will handle gracefully
             console.error('Failed to get Pi models:', error);
             return [];
